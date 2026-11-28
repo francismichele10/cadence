@@ -29,6 +29,7 @@ export interface ScheduleEvent {
   document_id: number | null;
   notification_id: string | null;
   completed: number; // 0 | 1 in SQLite
+  completed_date?: string | null; // YYYY-MM-DD for recurring class completions
   created_at: string;
   updated_at: string;
 }
@@ -70,6 +71,7 @@ export interface UpdateScheduleEventPatch {
   is_virtual?: boolean;
   notes?: string | null;
   completed?: boolean;
+  completed_date?: string | null;
 }
 
 export interface DayStripItem {

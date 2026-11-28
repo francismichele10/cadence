@@ -8,7 +8,7 @@ import {
   ScheduleEvent,
   UpdateScheduleEventPatch,
 } from '@/types/michele';
-import { buildLocalIso, isSameLocalDay } from '@/utils/date';
+import { isSameLocalDay } from '@/utils/date';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -66,134 +66,30 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           ON schedule_events(start_iso);
         CREATE INDEX IF NOT EXISTS idx_memory_notes_created
           ON memory_notes(created_at DESC);
+
+        UPDATE schedule_events
+        SET priority = 'High'
+        WHERE event_type IN ('class', 'exam', 'assignment') AND priority != 'High';
+
+        UPDATE schedule_events
+        SET priority = 'Medium'
+        WHERE event_type IN ('reminder', 'goal') AND priority != 'Medium';
       `);
 
-      await seedInitialDataIfEmpty(db);
+      const cols = await db.getAllAsync<{ name: string }>(
+        'PRAGMA table_info(schedule_events)'
+      );
+      if (!cols.some((c) => c.name === 'completed_date')) {
+        await db.execAsync(
+          'ALTER TABLE schedule_events ADD COLUMN completed_date TEXT;'
+        );
+      }
+
       dbInstance = db;
       return db;
     })();
   }
   return initPromise;
-}
-
-function getNextWeekdayOffset(targetDayOfWeek: number): number {
-  const today = new Date().getDay();
-  const diff = (targetDayOfWeek - today + 7) % 7;
-  return diff === 0 ? 0 : diff;
-}
-
-async function seedInitialDataIfEmpty(db: SQLite.SQLiteDatabase): Promise<void> {
-  const countRow = await db.getFirstAsync<{ count: number }>(
-    'SELECT COUNT(*) as count FROM schedule_events'
-  );
-  const noteRow = await db.getFirstAsync<{ count: number }>(
-    'SELECT COUNT(*) as count FROM memory_notes'
-  );
-
-  if ((countRow?.count ?? 0) > 0 || (noteRow?.count ?? 0) > 0) {
-    return;
-  }
-
-  const nowIso = new Date().toISOString();
-  const thursdayOffset = getNextWeekdayOffset(4); // Thursday
-
-  const seeds: NewScheduleEventInput[] = [
-    {
-      title: 'Calculus II Lecture',
-      course_code: 'MATH 204',
-      lecturer: 'Dr. Elena Vance',
-      event_type: 'class',
-      priority: 'Medium',
-      start_iso: buildLocalIso(0, 14, 0),
-      end_iso: buildLocalIso(0, 15, 0),
-      location: 'Science Hall 204',
-      is_virtual: false,
-      notes: 'Multivariable integration and Stokes theorem review.',
-    },
-    {
-      title: 'Database Systems Lab',
-      course_code: 'CS 310',
-      lecturer: 'Prof. Marcus Chen',
-      event_type: 'class',
-      priority: 'High',
-      start_iso: buildLocalIso(0, 18, 0),
-      end_iso: buildLocalIso(0, 19, 0),
-      location: 'Engineering Lab B',
-      is_virtual: false,
-      notes: 'Query optimization and SQLite indexing workshop.',
-    },
-    {
-      title: 'Calculus Problem Set 4',
-      course_code: 'MATH 204',
-      lecturer: 'Dr. Elena Vance',
-      event_type: 'assignment',
-      priority: 'High',
-      start_iso: buildLocalIso(1, 10, 30),
-      end_iso: buildLocalIso(1, 11, 30),
-      location: 'Canvas Portal',
-      is_virtual: true,
-      notes: 'Submit PDF solutions before noon.',
-    },
-    {
-      title: 'Human-Computer Design',
-      course_code: 'DES 220',
-      lecturer: 'Nafa Den',
-      event_type: 'class',
-      priority: 'Medium',
-      start_iso: buildLocalIso(1, 15, 0),
-      end_iso: buildLocalIso(1, 16, 30),
-      location: 'Studio 12',
-      is_virtual: false,
-      notes: 'Mobile typography and pastel UI critique.',
-    },
-    {
-      title: 'Thursday Calculus Seminar',
-      course_code: 'MATH 204',
-      lecturer: 'Dr. Elena Vance',
-      event_type: 'class',
-      priority: 'High',
-      start_iso: buildLocalIso(thursdayOffset === 0 ? 7 : thursdayOffset, 11, 0),
-      end_iso: buildLocalIso(thursdayOffset === 0 ? 7 : thursdayOffset, 12, 30),
-      location: 'Science Hall 101',
-      is_virtual: false,
-      notes: 'Weekly problem walkthrough with TA.',
-    },
-  ];
-
-  for (const item of seeds) {
-    await db.runAsync(
-      `INSERT INTO schedule_events (
-        title, course_code, lecturer, event_type, priority,
-        start_iso, end_iso, location, is_virtual, notes,
-        document_id, notification_id, completed, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?)`,
-      [
-        item.title,
-        item.course_code ?? null,
-        item.lecturer ?? null,
-        item.event_type,
-        item.priority,
-        item.start_iso,
-        item.end_iso ?? null,
-        item.location ?? null,
-        item.is_virtual ? 1 : 0,
-        item.notes ?? null,
-        nowIso,
-        nowIso,
-      ]
-    );
-  }
-
-  await db.runAsync(
-    `INSERT INTO memory_notes (role, content, related_event_id, action_type, created_at)
-     VALUES (?, ?, NULL, ?, ?)`,
-    [
-      'assistant',
-      'Hey Francis, your classes and reminders are synced offline. Upload a syllabus or tell me to reschedule anytime!',
-      'welcome',
-      nowIso,
-    ]
-  );
 }
 
 export async function initDatabase(): Promise<void> {
@@ -291,12 +187,16 @@ export async function updateEvent(
   const nextNotes = patch.notes !== undefined ? patch.notes : existing.notes;
   const nextCompleted =
     patch.completed !== undefined ? (patch.completed ? 1 : 0) : existing.completed;
+  const nextCompletedDate =
+    patch.completed_date !== undefined
+      ? patch.completed_date
+      : existing.completed_date ?? null;
 
   await db.runAsync(
     `UPDATE schedule_events
      SET title = ?, course_code = ?, lecturer = ?, event_type = ?, priority = ?,
          start_iso = ?, end_iso = ?, location = ?, is_virtual = ?, notes = ?,
-         completed = ?, updated_at = ?
+         completed = ?, completed_date = ?, updated_at = ?
      WHERE id = ?`,
     [
       nextTitle,
@@ -310,6 +210,7 @@ export async function updateEvent(
       nextVirtual,
       nextNotes,
       nextCompleted,
+      nextCompletedDate,
       nowIso,
       id,
     ]
@@ -335,6 +236,52 @@ export async function updateEventNotificationId(
 export async function deleteEvent(id: number): Promise<void> {
   const db = await getDb();
   await db.runAsync('DELETE FROM schedule_events WHERE id = ?', [id]);
+}
+
+export async function deleteEventsFromDocumentName(
+  fileName: string
+): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ id: number; notification_id: string | null }>(
+    `SELECT e.id, e.notification_id
+     FROM schedule_events e
+     LEFT JOIN documents d ON e.document_id = d.id
+     WHERE d.name = ? OR e.notes LIKE ?`,
+    [fileName, `%${fileName}%`]
+  );
+  const notifIds = rows
+    .map((r) => r.notification_id)
+    .filter((id): id is string => Boolean(id));
+
+  if (rows.length > 0) {
+    await db.runAsync(
+      `DELETE FROM schedule_events
+       WHERE id IN (
+         SELECT e.id FROM schedule_events e
+         LEFT JOIN documents d ON e.document_id = d.id
+         WHERE d.name = ? OR e.notes LIKE ?
+       )`,
+      [fileName, `%${fileName}%`]
+    );
+  }
+  return notifIds;
+}
+
+export async function deleteAllDocumentImportedEvents(): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ id: number; notification_id: string | null }>(
+    `SELECT id, notification_id FROM schedule_events WHERE document_id IS NOT NULL`
+  );
+  const notifIds = rows
+    .map((r) => r.notification_id)
+    .filter((id): id is string => Boolean(id));
+
+  if (rows.length > 0) {
+    await db.runAsync(
+      'DELETE FROM schedule_events WHERE document_id IS NOT NULL'
+    );
+  }
+  return notifIds;
 }
 
 export async function findMatchingEvents(query: string): Promise<ScheduleEvent[]> {
@@ -422,6 +369,11 @@ export async function getMemoryNotes(limit: number = 30): Promise<MemoryNote[]> 
     'SELECT * FROM memory_notes ORDER BY id DESC LIMIT ?',
     [limit]
   );
+}
+
+export async function clearMemoryNotes(): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM memory_notes');
 }
 
 export async function searchAll(query: string): Promise<{

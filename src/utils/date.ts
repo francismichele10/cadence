@@ -1,4 +1,4 @@
-import { DayStripItem } from '@/types/michele';
+import { DayStripItem, ScheduleEvent } from '@/types/michele';
 
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const SHORT_MONTHS = [
@@ -27,6 +27,13 @@ export function isSameLocalDay(isoString: string, targetDateKey: string): boolea
   const parsed = new Date(isoString);
   if (Number.isNaN(parsed.getTime())) return false;
   return toLocalDateKey(parsed) === targetDateKey;
+}
+
+export function getTimeOfDayGreeting(timestampMs: number): string {
+  const hour = new Date(timestampMs).getHours();
+  if (hour < 12) return 'Good Morning';
+  if (hour < 17) return 'Good Afternoon';
+  return 'Good Evening';
 }
 
 export function formatHeaderDate(date: Date = new Date()): string {
@@ -75,11 +82,6 @@ export function getWeekStripDates(anchorDate: Date = new Date()): DayStripItem[]
   const todayKey = toLocalDateKey(new Date());
   const start = new Date(anchorDate);
   start.setHours(0, 0, 0, 0);
-  // Center the 7-day strip on anchorDate (3 days before, anchorDate, 3 days after)
-  // or Sunday-Saturday week containing anchorDate. Let's use Sunday-Saturday of current week
-  // so Sun..Sat matches the screenshot strip cleanly while always including today.
-  const dayOfWeek = start.getDay();
-  start.setDate(start.getDate() - dayOfWeek);
 
   const items: DayStripItem[] = [];
   for (let i = 0; i < 7; i++) {
@@ -122,4 +124,84 @@ export function buildLocalIso(
   d.setDate(d.getDate() + dayOffset);
   d.setHours(hour24, minute, 0, 0);
   return d.toISOString();
+}
+
+/**
+ * Uploaded timetable items and manually added Class/Schedule items loop weekly
+ * until deleted. Standalone reminders/tasks are one-time only.
+ */
+export function isWeeklyRecurringEvent(event: ScheduleEvent): boolean {
+  if (event.event_type === 'reminder') return false;
+  return event.event_type === 'class' || event.document_id !== null;
+}
+
+/**
+ * Projects an event onto a target local date key (YYYY-MM-DD).
+ * Non-recurring events only match their exact date; weekly recurring classes
+ * repeat on the same weekday from their start date onward.
+ */
+export function projectEventToDateKey(
+  event: ScheduleEvent,
+  targetDateKey: string
+): ScheduleEvent | null {
+  if (!isWeeklyRecurringEvent(event)) {
+    return isSameLocalDay(event.start_iso, targetDateKey) ? event : null;
+  }
+
+  const baseStart = new Date(event.start_iso);
+  if (Number.isNaN(baseStart.getTime())) return null;
+
+  const [yearStr, monthStr, dayStr] = targetDateKey.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (!year || !month || !day) return null;
+
+  const targetMidnight = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (targetMidnight.getDay() !== baseStart.getDay()) return null;
+
+  const baseDateKey = toLocalDateKey(baseStart);
+  if (targetDateKey < baseDateKey) return null;
+
+  const isCompletedForTarget =
+    event.completed === 1 &&
+    (event.completed_date
+      ? event.completed_date === targetDateKey
+      : targetDateKey === baseDateKey)
+      ? 1
+      : 0;
+
+  if (targetDateKey === baseDateKey) {
+    return isCompletedForTarget === event.completed
+      ? event
+      : { ...event, completed: isCompletedForTarget };
+  }
+
+  const projectedStart = new Date(
+    year,
+    month - 1,
+    day,
+    baseStart.getHours(),
+    baseStart.getMinutes(),
+    baseStart.getSeconds(),
+    0
+  );
+
+  let projectedEndIso: string | null = null;
+  if (event.end_iso) {
+    const baseEnd = new Date(event.end_iso);
+    if (!Number.isNaN(baseEnd.getTime())) {
+      const durationMs = Math.max(0, baseEnd.getTime() - baseStart.getTime());
+      projectedEndIso = new Date(
+        projectedStart.getTime() + durationMs
+      ).toISOString();
+    }
+  }
+
+  return {
+    ...event,
+    start_iso: projectedStart.toISOString(),
+    end_iso: projectedEndIso,
+    completed: isCompletedForTarget,
+  };
 }

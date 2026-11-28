@@ -2,12 +2,12 @@
 
 **Effective date:** November 28, 2026
 
-**Cadence** ("we", "our", "us") is a productivity app that helps users schedule and manage classes and reminders. This Privacy Policy explains how we collect, use, disclose, and protect your information.
+**Cadence** is a productivity app that helps users schedule and manage classes and reminders. This Privacy Policy explains how information is collected, used, disclosed, and protected.
 
 ## 1. Information We Collect
-- **Personal Information:** Email address (if you sign in), device identifiers used for push notifications.
-- **Usage Data:** Interaction with the app, crash logs, analytics data collected via Expo and Firebase (if enabled).
-- **Permissions:** Access to microphone, storage, and notifications as required for features.
+- **Personal Information:** Email address (if you sign in) and device identifiers used for push notifications.
+- **Usage Data:** Interaction with the app, crash logs, analytics data collected via Expo.
+- **Permissions:** Access to storage and notifications as required for features.
 
 ## 2. How We Use Your Information
 - To provide and improve the app functionality.
@@ -35,4 +35,4 @@
 - We may update this policy. Changes will be posted here with a revised effective date.
 
 ## 8. Contact Us
-If you have questions, please email us at **privacy@cadenceapp.com**.
+If you have questions, please email me at **francismichele90@gmail.com**.
